@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GEDC InfraStudio - 橋路結構與線型設計工作站</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    
+    <style>
+        :root { --bg-dark: #121212; --panel-bg: #1e1e1e; --primary: #00d2ff; --accent: #ff4757; --text-main: #e0e0e0; --border: #333; }
+        body { margin: 0; font-family: 'Segoe UI', Consolas, sans-serif; background-color: var(--bg-dark); color: var(--text-main); display: flex; height: 100vh; overflow: hidden; }
+        
+        /* 滾動條美化 */
+        ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: #555; border-radius: 4px; }
+        
+        /* 左側控制面板 (CAD 風格) */
+        .sidebar { width: 400px; background-color: var(--panel-bg); border-right: 1px solid var(--border); display: flex; flex-direction: column; z-index: 10; }
+        .logo-area { padding: 15px 20px; background: #0f0f0f; border-bottom: 2px solid var(--primary); display: flex; align-items: center; justify-content: space-between;}
+        .logo-area h1 { margin: 0; font-size: 1.2rem; color: var(--primary); letter-spacing: 1px; }
+        .logo-area .badge { background: var(--accent); color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: bold; }
+        
+        /* 頁籤設計 */
+        .tabs { display: flex; background: #252525; border-bottom: 1px solid var(--border); }
+        .tab-btn { flex: 1; padding: 10px 0; background: none; border: none; color: #888; cursor: pointer; font-weight: bold; transition: 0.2s; border-bottom: 2px solid transparent; }
+        .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); background: rgba(0, 210, 255, 0.05); }
+        
+        .tab-content { padding: 20px; overflow-y: auto; flex: 1; display: none; }
+        .tab-content.active { display: block; }
+        
+        /* 參數輸入列 */
+        .param-group { margin-bottom: 20px; background: #252525; padding: 15px; border-radius: 6px; border-left: 3px solid #555; }
+        .param-group h3 { margin: 0 0 15px 0; font-size: 0.95rem; color: #aaa; text-transform: uppercase; letter-spacing: 1px; }
+        .input-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 0.9rem; }
+        .input-row label { color: #ccc; }
+        .input-row input, .input-row select { width: 50%; padding: 6px 8px; background: #121212; border: 1px solid #444; color: var(--primary); border-radius: 4px; font-family: Consolas, monospace; text-align: right; }
+        .input-row input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 5px rgba(0,210,255,0.3); }
+
+        /* 右側主視窗 */
+        .main-workspace { flex: 1; display: flex; flex-direction: column; background: #000; position: relative; }
+        
+        /* 3D 渲染區 (上半部) */
+        .viewport-3d { flex: 3; position: relative; border-bottom: 1px solid var(--border); }
+        #canvas-container { width: 100%; height: 100%; }
+        
+        /* 3D 浮動數據 HUD */
+        .hud-overlay { position: absolute; top: 15px; left: 15px; pointer-events: none; background: rgba(0,0,0,0.6); border: 1px solid #333; padding: 15px; border-radius: 6px; backdrop-filter: blur(4px); }
+        .hud-overlay h2 { margin: 0 0 10px 0; font-size: 1rem; color: #fff; border-bottom: 1px solid #555; padding-bottom: 5px; }
+        .hud-item { margin: 5px 0; font-size: 0.85rem; color: #aaa; }
+        .hud-item span { float: right; margin-left: 20px; color: var(--primary); font-family: monospace; font-weight: bold; }
+        .hud-warning { color: var(--accent) !important; animation: blink 1s infinite; }
+        @keyframes blink { 50% { opacity: 0.5; } }
+
+        /* 結構力學分析區 (下半部) */
+        .analysis-dashboard { flex: 2; background: var(--panel-bg); display: flex; padding: 15px; gap: 15px; }
+        .chart-box { flex: 1; background: #121212; border: 1px solid #333; border-radius: 6px; position: relative; padding-top: 30px; }
+        .chart-title { position: absolute; top: 10px; left: 15px; font-size: 0.85rem; font-weight: bold; color: #888; letter-spacing: 1px; z-index: 5; }
+        .echart-container { width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <div class="logo-area">
+            <h1>GEDC InfraStudio</h1>
+            <span class="badge">PRO V1.0</span>
+        </div>
+        
+        <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab(0)">🛣️ 道路線型</button>
+            <button class="tab-btn" onclick="switchTab(1)">📐 斷面與結構</button>
+            <button class="tab-btn" onclick="switchTab(2)">⚙️ 力學負載</button>
+        </div>
+
+        <div class="tab-content active" id="tab-0">
+            <div class="param-group" style="border-left-color: #2ecc71;">
+                <h3>空間曲線設定 (3D Alignment)</h3>
+                <div class="input-row"><label>總長度 (L, m):</label><input type="number" id="p_length" value="120" step="10" onchange="runEngine()"></div>
+                <div class="input-row"><label>平面曲線半徑 (R, m):</label><input type="number" id="p_radius" value="300" step="50" onchange="runEngine()" title="越大越直"></div>
+                <div class="input-row"><label>縱坡度 (Grade, %):</label><input type="number" id="p_grade" value="2.5" step="0.5" onchange="runEngine()"></div>
+                <div class="input-row"><label>橋墩跨距 (Span, m):</label><input type="number" id="p_span" value="40" step="5" onchange="runEngine()"></div>
+            </div>
+            <p style="font-size: 0.8rem; color: #777;">* 提示：調整半徑可觀察 3D 橋梁的彎曲程度，系統將沿曲線自動擠出斷面。</p>
+        </div>
+
+        <div class="tab-content" id="tab-1">
+            <div class="param-group" style="border-left-color: var(--primary);">
+                <h3>橋面版與梁深 (Cross-Section)</h3>
+                <div class="input-row"><label>橋面全寬 (W, m):</label><input type="number" id="p_width" value="18" step="1" onchange="runEngine()"></div>
+                <div class="input-row"><label>主梁深度 (D, m):</label><input type="number" id="p_depth" value="2.5" step="0.1" onchange="runEngine()"></div>
+                <div class="input-row"><label>腹板厚度 (tw, m):</label><input type="number" id="p_web" value="0.6" step="0.1" onchange="runEngine()"></div>
+            </div>
+            <div class="param-group" style="border-left-color: #f39c12;">
+                <h3>下部結構 (Substructure)</h3>
+                <div class="input-row"><label>橋墩直徑 (Dp, m):</label><input type="number" id="p_pierD" value="2.5" step="0.1" onchange="runEngine()"></div>
+                <div class="input-row"><label>平均墩高 (Hp, m):</label><input type="number" id="p_pierH" value="15" step="1" onchange="runEngine()"></div>
+            </div>
+        </div>
+
+        <div class="tab-content" id="tab-2">
+            <div class="param-group" style="border-left-color: var(--accent);">
+                <h3>靜載重與活載重 (Loads)</h3>
+                <div class="input-row"><label>混凝土單位重 (kN/m³):</label><input type="number" id="p_gamma" value="24" readonly></div>
+                <div class="input-row"><label>鋪面附加靜載 (kN/m):</label><input type="number" id="p_sdl" value="35" onchange="runEngine()"></div>
+                <div class="input-row"><label>設計活載重 (HS20, kN/m):</label><input type="number" id="p_ll" value="14.5" onchange="runEngine()"></div>
+            </div>
+            <div class="param-group" style="border-left-color: #9b59b6;">
+                <h3>材料強度檢核 (Capacity)</h3>
+                <div class="input-row"><label>容許彎矩 $M_a$ (kN·m):</label><input type="number" id="p_ma" value="85000" step="1000" onchange="runEngine()"></div>
+                <div class="input-row"><label>容許剪力 $V_a$ (kN):</label><input type="number" id="p_va" value="12000" step="500" onchange="runEngine()"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="main-workspace">
+        
+        <div class="viewport-3d">
+            <div id="canvas-container"></div>
+            <div class="hud-overlay">
+                <h2>📐 即時斷面物理量 (Section Properties)</h2>
+                <div class="hud-item">斷面積 (Area, $A$): <span id="hud_area">0.00 m²</span></div>
+                <div class="hud-item">慣性矩 (Inertia, $I_x$): <span id="hud_ix">0.00 m⁴</span></div>
+                <div class="hud-item">自重線載重 ($w_{dl}$): <span id="hud_w">0.00 kN/m</span></div>
+                <div style="margin-top:10px; border-top:1px solid #555; padding-top:10px;"></div>
+                <div class="hud-item">最大彎矩 ($M_{max}$): <span id="hud_mmax">0 kN·m</span></div>
+                <div class="hud-item" id="hud_m_check">彎矩檢核: <span style="color:#2ecc71">OK (安全)</span></div>
+            </div>
+        </div>
+
+        <div class="analysis-dashboard">
+            <div class="chart-box">
+                <div class="chart-title">🔴 彎矩圖 (Bending Moment Diagram, BMD)</div>
+                <div id="chart-bmd" class="echart-container"></div>
+            </div>
+            <div class="chart-box">
+                <div class="chart-title">🔵 剪力圖 (Shear Force Diagram, SFD)</div>
+                <div id="chart-sfd" class="echart-container"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 0. UI 控制
+        // ==========================================
+        function switchTab(index) {
+            document.querySelectorAll('.tab-btn').forEach((btn, i) => {
+                btn.className = i === index ? 'tab-btn active' : 'tab-btn';
+            });
+            document.querySelectorAll('.tab-content').forEach((content, i) => {
+                content.className = i === index ? 'tab-content active' : 'tab-content';
+            });
+        }
+
+        // ==========================================
+        // 1. 結構力學與物理量求解器 (Structural Solver)
+        // ==========================================
+        let chartBMD = echarts.init(document.getElementById('chart-bmd'));
+        let chartSFD = echarts.init(document.getElementById('chart-sfd'));
+
+        function solveStructure(params) {
+            // A. 計算斷面物理性質 (以簡化箱型梁為例)
+            // 面積 = 頂版 + 腹板 + 底版
+            const area = (params.width * 0.25) + (params.depth * params.web * 2) + ((params.width - 2) * 0.2);
+            // 簡化慣性矩 Ix = bh^3/12
+            const ix = (params.width * Math.pow(params.depth, 3)) / 12; 
+            
+            // B. 計算載重 (kN/m)
+            const w_dl = area * 24; // 結構自重
+            const w_sdl = params.sdl; // 附加靜載
+            const w_ll = params.ll; // 活載
+            const w_total = w_dl + w_sdl + w_ll; // 總設計載重 (簡化未乘載重組合係數)
+
+            // 更新 HUD
+            document.getElementById('hud_area').innerText = area.toFixed(2) + ' m²';
+            document.getElementById('hud_ix').innerText = ix.toFixed(2) + ' m⁴';
+            document.getElementById('hud_w').innerText = w_dl.toFixed(2) + ' kN/m';
+
+            // C. 計算連續梁內力 (BMD & SFD)
+            const L = params.span;
+            const numSpans = Math.ceil(params.length / L);
+            let bmdData = [];
+            let sfdData = [];
+            let xAxisData = [];
+            let maxM = 0;
+
+            // 模擬連續梁力學特徵 (利用簡化拋物線方程式產生陣列)
+            for (let i = 0; i <= params.length; i += 1) {
+                xAxisData.push(i);
+                
+                // 找出目前在哪一個跨度內
+                let currentSpanIdx = Math.floor(i / L);
+                let xLocal = i % L;
+                
+                // 修正最後一個節點的邊界條件
+                if(i === params.length && xLocal === 0) { currentSpanIdx--; xLocal = L; }
+
+                // 簡化連續梁彎矩包絡線: 端跨彎矩較大，內支承有負彎矩
+                // 這裡用一條拋物線 M(x) = wx(L-x)/2 - M_support 模擬
+                let m_support = (w_total * L * L) / 10; // 內支承負彎矩近似值
+                let m_simple = (w_total * xLocal * (L - xLocal)) / 2;
+                
+                // 邊界條件調整：第一跨和最後一跨的外側支承彎矩為 0
+                let m_left = (currentSpanIdx === 0) ? 0 : m_support;
+                let m_right = (currentSpanIdx === numSpans - 1) ? 0 : m_support;
+                
+                // 線性差值疊加簡支梁彎矩
+                let m_actual = m_simple - (m_left + (m_right - m_left) * (xLocal / L));
+                
+                // 剪力 V(x) = dM/dx 近似
+                let v_actual = (w_total * L / 2) - (w_total * xLocal);
+
+                bmdData.push(m_actual.toFixed(1));
+                sfdData.push(v_actual.toFixed(1));
+
+                if(Math.abs(m_actual) > maxM) maxM = Math.abs(m_actual);
+            }
+
+            // D. 檢核與更新圖表
+            document.getElementById('hud_mmax').innerText = maxM.toFixed(0) + ' kN·m';
+            let checkEl = document.getElementById('hud_m_check');
+            if (maxM > params.ma) {
+                checkEl.innerHTML = `彎矩檢核: <span class="hud-warning">NG (超載斷面破壞)</span>`;
+            } else {
+                checkEl.innerHTML = `彎矩檢核: <span style="color:#2ecc71">OK (安全)</span>`;
+            }
+
+            // ECharts 渲染設定 (專業工程配色)
+            const commonOption = {
+                grid: { top: 40, bottom: 20, left: 60, right: 20 },
+                tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, backgroundColor: 'rgba(0,0,0,0.8)', textStyle: {color: '#fff'}, borderColor: '#555' },
+                xAxis: { type: 'category', data: xAxisData, axisLine: { lineStyle: { color: '#555' } }, axisLabel: { color: '#888' } },
+                yAxis: { type: 'value', splitLine: { lineStyle: { color: '#222' } }, axisLabel: { color: '#888' } }
+            };
+
+            chartBMD.setOption({
+                ...commonOption,
+                series: [{ name: '彎矩 (kN·m)', type: 'line', data: bmdData, smooth: true, lineStyle: { width: 3, color: '#ff4757' }, areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{offset: 0, color: 'rgba(255, 71, 87, 0.5)'}, {offset: 1, color: 'rgba(255, 71, 87, 0.1)'}]) } }]
+            });
+
+            chartSFD.setOption({
+                ...commonOption,
+                series: [{ name: '剪力 (kN)', type: 'line', data: sfdData, step: 'middle', lineStyle: { width: 2, color: '#00d2ff' }, areaStyle: { color: 'rgba(0, 210, 255, 0.2)' } }]
+            });
+        }
+
+        // ==========================================
+        // 2. Three.js 3D 道路線型引擎 (Alignment & Render Core)
+        // ==========================================
+        let scene, camera, renderer, controls, bridgeGroup;
+
+        // 材質
+        const matAsphalt = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.9 });
+        const matConcrete = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, roughness: 0.7 });
+        const matLine = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+        function init3D() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0a0a); // 極黑背景 CAD 風格
+
+            camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 1, 3000);
+            camera.position.set(-100, 80, 150);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.target.set(0, 0, 0);
+
+            // 光源
+            scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(100, 200, 50);
+            scene.add(dirLight);
+
+            // 網格底板 (GridHelper) 增加空間感
+            const gridHelper = new THREE.GridHelper(500, 50, 0x444444, 0x222222);
+            gridHelper.position.y = -20;
+            scene.add(gridHelper);
+
+            bridgeGroup = new THREE.Group();
+            scene.add(bridgeGroup);
+
+            animate();
+        }
+
+        function generate3DModel(params) {
+            // 清除舊模型
+            while(bridgeGroup.children.length > 0){ bridgeGroup.remove(bridgeGroup.children[0]); }
+
+            // A. 建立 3D 空間線型 (Bézier Curve / Spline)
+            const length = params.length;
+            const radius = params.radius;
+            const grade = params.grade / 100; // 坡度轉小數
+
+            // 利用二次貝茲曲線模擬彎道與坡度
+            const p1 = new THREE.Vector3(-length/2, 0, 0);
+            // 控制點決定彎曲程度 (半徑越小，拉越遠)
+            const curveOffset = Math.pow(length, 2) / (8 * radius); 
+            const p2 = new THREE.Vector3(0, (length/2) * grade, curveOffset);
+            const p3 = new THREE.Vector3(length/2, length * grade, 0);
+            
+            const curvePath = new THREE.QuadraticBezierCurve3(p1, p2, p3);
+
+            // B. 建立橋面斷面形狀 (Shape)
+            const w = params.width;
+            const d = params.depth;
+            const tw = params.web;
+            
+            const sectionShape = new THREE.Shape();
+            // 繪製一個 T 型 / 箱型混合的斷面
+            sectionShape.moveTo(-w/2, 0);          // 左上
+            sectionShape.lineTo(w/2, 0);           // 右上
+            sectionShape.lineTo(w/2 - 1, -0.3);    // 懸臂右下
+            sectionShape.lineTo(tw, -0.3);         // 接腹板右
+            sectionShape.lineTo(tw, -d);           // 腹板右下
+            sectionShape.lineTo(-tw, -d);          // 腹板左下
+            sectionShape.lineTo(-tw, -0.3);        // 接腹板左
+            sectionShape.lineTo(-w/2 + 1, -0.3);   // 懸臂左下
+            sectionShape.lineTo(-w/2, 0);          // 回左上
+
+            // C. 沿曲線擠出 (ExtrudeGeometry)
+            const extrudeSettings = {
+                steps: 100, // 步數越多曲線越平滑
+                bevelEnabled: false,
+                extrudePath: curvePath
+            };
+
+            const bridgeGeometry = new THREE.ExtrudeGeometry(sectionShape, extrudeSettings);
+            const bridgeMesh = new THREE.Mesh(bridgeGeometry, matConcrete);
+            bridgeGroup.add(bridgeMesh);
+
+            // D. 在橋面上鋪設瀝青層與標線 (模擬)
+            const asphaltShape = new THREE.Shape();
+            asphaltShape.moveTo(-w/2 + 0.5, 0.05);
+            asphaltShape.lineTo(w/2 - 0.5, 0.05);
+            asphaltShape.lineTo(w/2 - 0.5, 0);
+            asphaltShape.lineTo(-w/2 + 0.5, 0);
+            const asphaltGeom = new THREE.ExtrudeGeometry(asphaltShape, extrudeSettings);
+            bridgeGroup.add(new THREE.Mesh(asphaltGeom, matAsphalt));
+
+            // E. 生成橋墩 (依據跨距沿曲線取點)
+            const spanCount = Math.ceil(length / params.span);
+            for(let i=0; i<=spanCount; i++) {
+                let t = i / spanCount;
+                let pt = curvePath.getPoint(t); // 取得曲線上該比例的三維座標
+                
+                let pierGeom = new THREE.CylinderGeometry(params.pierD/2, params.pierD/2, params.pierH, 32);
+                let pierMesh = new THREE.Mesh(pierGeom, matConcrete);
+                
+                // 橋墩位置：將高度中心往下移 (橋面高 - 梁深 - 墩高/2)
+                pierMesh.position.set(pt.x, pt.y - params.depth - params.pierH/2, pt.z);
+                bridgeGroup.add(pierMesh);
+            }
+
+            // 更新相機目標至模型中心
+            let centerPt = curvePath.getPoint(0.5);
+            controls.target.set(centerPt.x, centerPt.y, centerPt.z);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // ==========================================
+        // 3. 系統連動樞紐 (Main Controller)
+        // ==========================================
+        function runEngine() {
+            // 讀取 UI 參數包裝成 Object
+            const params = {
+                length: parseFloat(document.getElementById('p_length').value),
+                radius: parseFloat(document.getElementById('p_radius').value),
+                grade: parseFloat(document.getElementById('p_grade').value),
+                span: parseFloat(document.getElementById('p_span').value),
+                width: parseFloat(document.getElementById('p_width').value),
+                depth: parseFloat(document.getElementById('p_depth').value),
+                web: parseFloat(document.getElementById('p_web').value),
+                pierD: parseFloat(document.getElementById('p_pierD').value),
+                pierH: parseFloat(document.getElementById('p_pierH').value),
+                sdl: parseFloat(document.getElementById('p_sdl').value),
+                ll: parseFloat(document.getElementById('p_ll').value),
+                ma: parseFloat(document.getElementById('p_ma').value),
+                va: parseFloat(document.getElementById('p_va').value)
+            };
+
+            // 觸發雙引擎
+            solveStructure(params);
+            generate3DModel(params);
+        }
+
+        // 啟動系統
+        window.onload = function() {
+            init3D();
+            runEngine();
+        };
+
+        // 響應式佈局
+        window.addEventListener('resize', () => {
+            const container = document.getElementById('canvas-container');
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            chartBMD.resize();
+            chartSFD.resize();
+        });
+    </script>
+</body>
+</html>
